@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Метатель Пельменей</title>
+<style>
+  body { background: #1a1a2e; color: #fff; font-family: Arial; margin: 0; display: flex; flex-direction: column; align-items: center; overflow: hidden; }
+  #hud { display: flex; gap: 20px; font-size: 18px; margin: 15px; font-weight: bold; }
+  span { color: #ffd93d; }
+  canvas { background: #16213e; border: 3px solid #ff6b6b; border-radius: 10px; touch-action: none; }
+  #overlay { position: absolute; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.8); display: none; flex-direction: column; justify-content: center; align-items: center; z-index: 10; }
+  #overlay h1 { color: #ff4757; font-size: 32px; margin-bottom: 10px; }
+  #overlay p { font-size: 20px; margin-bottom: 20px; }
+  button { padding: 10px 20px; font-size: 18px; background: #ff6b6b; color: #fff; border: none; border-radius: 8px; font-weight: bold; }
+</style>
+</head>
+<body>
+
+<div id="hud">
+  <div>🥟 Очки: <span id="score">0</span></div>
+  <div>❤️ Жизни: <span id="lives">3</span></div>
+</div>
+
+<canvas id="canvas" width="350" height="450"></canvas>
+
+<div id="overlay">
+  <h1>ИГРА ОКОНЧЕНА!</h1>
+  <p>Твой счёт: <span id="finalScore" style="color:#ffd93d">0</span></p>
+  <button onclick="reset()">Играть заново</button>
+</div>
+
+<script>
+const canvas = document.getElementById('canvas');
+const ctx = canvas.getContext('2d');
+const scoreEl = document.getElementById('score');
+const livesEl = document.getElementById('lives');
+const overlay = document.getElementById('overlay');
+const finalScore = document.getElementById('finalScore');
+
+let score = 0, lives = 3, aliens = [], dumplings = [], bonuses = [], timer = 0, bonusTimer = 0, gameOver = false;
+let tripleTimer = 0, slowTimer = 0;
+let audioCtx = null;
+
+function playSound(freq, type, dur) {
+  if (!audioCtx) return;
+  const osc = audioCtx.createOscillator();
+  const gain = audioCtx.createGain();
+  osc.type = type;
+  osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+  gain.gain.setValueAtTime(0.1, audioCtx.currentTime);
+  gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + dur);
+  osc.connect(gain);
+  gain.connect(audioCtx.destination);
+  osc.start();
+  osc.stop(audioCtx.currentTime + dur);
+}
+
+function reset() {
+  score = 0; lives = 3; aliens = []; dumplings = []; bonuses = []; timer = 0; bonusTimer = 0; gameOver = false;
+  tripleTimer = 0; slowTimer = 0;
+  scoreEl.textContent = score; livesEl.textContent = lives;
+  overlay.style.display = 'none';
+  if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  draw();
+}
+
+function update() {
+  if (gameOver) return;
+
+  if (tripleTimer > 0) tripleTimer--;
+  if (slowTimer > 0) slowTimer--;
+
+  // Спавн врагов
+  timer--;
+  if (timer <= 0) {
+    aliens.push({ x: Math.random() > 0.5 ? -40 : 390, y: 50 + Math.random() * 200, speed: 1.5 + Math.random() });
+    timer = 90;
+  }
+
+  // Спавн бонусов
+  bonusTimer--;
+  if (bonusTimer <= 0) {
+    let types = ['triple', 'slow', 'life'];
+    let t = types[Math.floor(Math.random() * types.length)];
+    bonuses.push({ x: 50 + Math.random() * 250, y: -20, type: t, speed: 1.5 });
+    bonusTimer = 250 + Math.random() * 200;
+  }
+
+  // Движение врагов
+  let currentSpeed = slowTimer > 0 ? 0.5 : 1;
+  for (let i = aliens.length - 1; i >= 0; i--) {
+    let a = aliens[i];
+    a.x += (a.x < 175 ? a.speed : -a.speed) * currentSpeed;
+    if (a.x < -60 || a.x > 410) { 
+        aliens.splice(i, 1); lives--; livesEl.textContent = lives; playSound(150, 'sawtooth', 0.3); checkGameOver();
+    }
+  }
+
+  // Движение бонусов
+  for (let i = bonuses.length - 1; i >= 0; i--) {
+    let b = bonuses[i];
+    b.y += b.speed;
+    if (b.y > 470) bonuses.splice(i, 1);
+  }
+
+  // Движение пельменей
+  for (let i = dumplings.length - 1; i >= 0; i--) {
+    let d = dumplings[i];
+    d.y -= 10; d.x += d.vx;
+    if (d.y < -20) { 
+        dumplings.splice(i, 1); lives--; livesEl.textContent = lives; playSound(200, 'sine', 0.2); checkGameOver();
+    }
+  }
+
+  // Проверка попадания в бонусы
+  for (let i = bonuses.length - 1; i >= 0; i--) {
+    for (let j = dumplings.length - 1; j >= 0; j--) {
+      let dx = bonuses[i].x - dumplings[j].x;
+      let dy = bonuses[i].y - dumplings[j].y;
+      if (Math.sqrt(dx*dx + dy*dy) < 25) {
+        if (bonuses[i].type === 'triple') tripleTimer = 300;
+        if (bonuses[i].type === 'slow') slowTimer = 300;
+        if (bonuses[i].type === 'life') { lives++; livesEl.textContent = lives; }
+        bonuses.splice(i, 1); dumplings.splice(j, 1);
+        playSound(1000, 'sine', 0.2);
+        break;
+      }
+    }
+  }
+
+  // Проверка попадания в врагов
+  for (let i = aliens.length - 1; i >= 0; i--) {
+    for (let j = dumplings.length - 1; j >= 0; j--) {
+      let dx = aliens[i].x - dumplings[j].x;
+      let dy = aliens[i].y - dumplings[j].y;
+      if (Math.sqrt(dx*dx + dy*dy) < 30) {
+        aliens.splice(i, 1); dumplings.splice(j, 1);
+        score += 10; scoreEl.textContent = score; playSound(800, 'square', 0.1);
+        break;
+      }
+    }
+  }
+}
+
+function checkGameOver() {
+    if (lives <= 0) {
+        gameOver = true; finalScore.textContent = score; overlay.style.display = 'flex';
+    }
+}
+
+function draw() {
+  ctx.clearRect(0, 0, 350, 450);
+  
+  ctx.fillStyle = "rgba(255,255,255,0.2)";
+  for(let i=0; i<20; i++) ctx.fillRect((i*77)%350, (i*55)%450, 2, 2);
+
+  // Рисуем бонусы
+  bonuses.forEach(b => {
+    ctx.fillStyle = "#3498db"; ctx.beginPath(); ctx.arc(b.x, b.y, 15, 0, Math.PI*2); ctx.fill();
+    ctx.fillStyle = "#fff"; ctx.font = "16px Arial"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    let icon = b.type === 'triple' ? '💥' : b.type === 'slow' ? '⏱️' : '❤️';
+    ctx.fillText(icon, b.x, b.y);
+  });
+
+  aliens.forEach(a => {
+    ctx.fillStyle = "#e74c3c"; ctx.beginPath(); ctx.arc(a.x, a.y, 20, 0, Math.PI*2); ctx.fill();
+    ctx.fillStyle = "#fff"; ctx.beginPath(); ctx.arc(a.x-7, a.y-5, 5, 0, Math.PI*2); ctx.arc(a.x+7, a.y-5, 5, 0, Math.PI*2); ctx.fill();
+    ctx.fillStyle = "#000"; ctx.beginPath(); ctx.arc(a.x-7, a.y-5, 2, 0, Math.PI*2); ctx.arc(a.x+7, a.y-5, 2, 0, Math.PI*2); ctx.fill();
+  });
+
+  dumplings.forEach(d => {
+    ctx.fillStyle = "#ffd93d"; ctx.beginPath(); ctx.arc(d.x, d.y, 10, 0, Math.PI, true); ctx.fill();
+    ctx.fillStyle = "#d4a030"; ctx.beginPath(); ctx.arc(d.x-5, d.y, 2, 0, Math.PI*2); ctx.arc(d.x, d.y, 2, 0, Math.PI*2); ctx.arc(d.x+5, d.y, 2, 0, Math.PI*2); ctx.fill();
+  });
+
+  ctx.fillStyle = "#2ecc71"; ctx.beginPath(); ctx.arc(175, 450, 25, Math.PI, 0); ctx.fill();
+
+  // Индикаторы бонусов
+  ctx.fillStyle = "#fff"; ctx.font = "14px Arial"; ctx.textAlign = "left";
+  if (tripleTimer > 0) ctx.fillText("💥 x3", 10, 20);
+  if (slowTimer > 0) ctx.fillText("⏱️ Slow", 10, 40);
+
+  if (!gameOver) requestAnimationFrame(() => { update(); draw(); });
+}
+
+function handleTap(e) {
+  if (gameOver) return;
+  if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  let rect = canvas.getBoundingClientRect();
+  let clientX = e.clientX || (e.touches && e.touches[0].clientX);
+  let x = clientX - rect.left;
+  
+  let vx = (x - 175) / 40;
+  
+  if (tripleTimer > 0) {
+      dumplings.push({ x: 175, y: 420, vx: vx });
+      dumplings.push({ x: 175, y: 420, vx: vx - 1.5 });
+      dumplings.push({ x: 175, y: 420, vx: vx + 1.5 });
+  } else {
+      dumplings.push({ x: 175, y: 420, vx: vx });
+  }
+  playSound(400, 'triangle', 0.1);
+}
+
+canvas.addEventListener('mousedown', handleTap);
+canvas.addEventListener('touchstart', (e) => { e.preventDefault(); handleTap(e); }, {passive: false});
+
+draw();
+</script>
+</body>
+  </html>
